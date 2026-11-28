@@ -21,9 +21,10 @@ typedef struct HvVmConfig {
     int log;                  /* m->log */
     int no_net, no_sound;
     int installer;            /* boot the ROM in DFU mode with the USB device port (installing macOS) */
-    /* Windows board (devices/winvirt.c): set firmware to a UEFI image (EDK2 ArmVirtQemu) and no ROM, disk or aux
-       are needed yet. UNTESTED, and the machine has no disk, display or input until NVMe, a framebuffer and a
-       USB keyboard exist: it only boots the firmware to the serial port (stdout). */
+    /* Experimental Windows ARM64 board. Set firmware to a UEFI image;
+       disk may name an installer ISO or an installed raw image. Native NVMe,
+       framebuffer and USB keyboard exist but real Windows installation and
+       device compatibility remain unverified. Mac snapshots do not apply. */
     const char *firmware;
     /* JIT memory the host already has (iOS: granted by a debugger), or NULL to map it here. */
     void *jit_rx, *jit_rw;
@@ -32,7 +33,7 @@ typedef struct HvVmConfig {
 
 /* Returns 0, or -1 with a reason in err. */
 int hv_vm_create(const HvVmConfig *cfg, char *err, size_t errlen);
-/* After CPUs stop, detach backends and release the old machine. Borrowed iOS
+/* After CPUs stop (also after a partially completed create), detach backends and release the old machine. Borrowed iOS
    JIT memory stays owned by the app and can be attached to the next machine. */
 void hv_vm_destroy(void);
 HvMachine *hv_vm_machine(void);
@@ -76,6 +77,7 @@ void hv_vm_stop(void);
    0, or -1 if it stopped for good instead (shut down, or a CPU stopped it at the same moment). A machine whose CPU 0
    the caller runs (hv_vm_start(0, ...)) calls hv_vm_finish_pause on that thread once hv_vm_run_cpu0 returns with
    halted HV_HALT_SAVE. hv_vm_continue runs it on from where it stopped. */
+/* Mac only: Windows returns -1 without entering the snapshot protocol. */
 int hv_vm_pause(void);
 int hv_vm_finish_pause(void);
 int hv_vm_paused(void);

@@ -60,4 +60,5 @@ void hv_winvirt_reset_cpu(HvWinvirt *);
 void hv_winvirt_destroy(HvWinvirt *);
 /* Lifecycle-safe access to the Windows board's USB boot keyboard. */
 void hv_winvirt_send_key(uint8_t usage,int down);
+void hv_winvirt_send_key_linux(uint16_t code,int down);
 #endif

@@ -13,16 +13,26 @@ Adding UI features or passing unit tests is not proof that this emulator can ins
 - The reusable safety script runs native tests with undefined-behavior traps, the firmware-fetcher mocks, and on macOS the Swift helper tests and new iOS download-flow typechecks. The IPA workflow must pass this gate before building. Full packaging still performs the actual app build.
 - Build artifacts remain available, but publishing an experimental prerelease is now a separate explicit workflow opt-in, false by default. A green build must not be labeled a verified Windows installation.
 
+## Lifecycle hardening follow-up
+
+- Replaced the late Windows-mode flag with explicit atomic NONE/MAC/WINDOWS ownership. A board is owned before its constructor, firmware reader or DTB installer can fail. Failures before board construction do not run a destructor for the wrong board; already opened Mac files are still closed.
+- Removed the detached Windows heartbeat entirely. Existing bridge diagnostics remain; no replacement background RAM reader was added. This eliminates that specific thread outliving the board, not every possible concurrency issue.
+- The shared flush path now flushes writable Windows disks and skips the read-only ISO. CPU-0 exit no longer calls a previous Mac's block-device shutdown path.
+- Host HID and Linux keyboard codes reach the Windows USB keyboard under its lifetime mutex. Mac right-Control behavior and paused Mac key-up handling are preserved.
+- Windows explicitly rejects the Mac-only pause/snapshot/resume protocol rather than touching Mac devices. Windows pause/save-state support has NOT been implemented.
+- Added a source-driven host-flow harness: actual production function bodies compile against mocked platform/device backends. It covers 362 mixed startup, injected-failure, teardown and CPU-exit scenarios, including both guest-board types. A separate self-check deliberately breaks four behaviors and requires runtime assertions to reject each regression.
+
 ## Local evidence
 
 The disk tests, 20,000-case ISO stress test, ISO architecture tests, framebuffer layout tests and mocked NVMe tests passed with undefined-behavior sanitizer instrumentation in trap mode. Firmware-fetch failure/cleanup tests also passed. No AddressSanitizer result is claimed. Tests use Linux host files or mocked devices; they do not run Windows.
+
+The host-flow harness also passed with undefined-behavior traps, and all four intentionally broken implementations were rejected. These checks do not execute real firmware or JIT code and are not a thread-scheduler or Apple ABI test.
 
 No local Swift compiler, Xcode or iOS device is available. The macOS/iOS checks are configured but their CI outcome is not observed. Public-network source/compiler fetch attempts failed with DNS errors. The Microsoft download and an actual Windows boot/install/reboot are unverified.
 
 ## Review findings still blocking stable release
 
-- The host's Windows diagnostic heartbeat is detached and accesses the board/RAM without teardown synchronization. Stop/restart can race it. Remove it or give it bounded, joined lifetime before treating lifecycle safety as established.
-- The host marks Windows ownership only after firmware/DTB loading succeeds. Failures after Windows-board creation can take the wrong teardown path, retaining resources. With advisory locking, a leaked disk descriptor can keep that image locked until the app exits. Fix ownership/rollback and test fault injection across every startup stage.
+- Full on-device startup-failure and repeated start/stop tests remain required. The new mock harness does not validate framework callbacks, framebuffer configuration races, real disk-flush failures or every host concurrency path. No ThreadSanitizer result is claimed.
 - The current ISO-as-NVMe media path, interrupt routing, real firmware display and Windows storage/input compatibility still need on-device validation.
 - TPM 2.0, Secure Boot and an implemented Windows guest NIC are absent. Stock Windows can reject installation or stop at OOBE.
 - NVRAM is not persistent. Full hardware keyboard/pointer support and meaningful disk-boot/reboot coverage remain incomplete.
@@ -30,7 +40,8 @@ No local Swift compiler, Xcode or iOS device is available. The macOS/iOS checks 
 
 ## Required qualification checklist
 
-- [ ] Fix and fault-test startup rollback and diagnostic-thread teardown.
+- [x] Fix the identified board-ownership and detached-heartbeat defects; fault-test host control flow with mock backends.
+- [ ] Confirm those fixes in a full iOS build and repeated on-device failure/stop/restart tests.
 - [ ] Observe a passing macOS safety job and full IPA build from the exact commit.
 - [ ] Download the real official ARM64 ISO on-device, including cancellation, low-space, interruption and expired-link cases.
 - [ ] Observe firmware output, actual Windows Setup and a visible usable guest display.

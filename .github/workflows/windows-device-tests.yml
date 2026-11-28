@@ -3,7 +3,7 @@ on:
   push:
     branches: ['feat/windows-install-devices']
   pull_request:
-    paths: ['devices/winvirt*', 'devices/ramfb*', 'devices/framebuffer*', 'devices/windows_*', 'tests/*', 'tools/fetch_windows_firmware.sh', 'tools/test_windows_safety.sh', 'ios/Henge/Lintel*', 'ios/Henge/Native/henge-windows*', '.github/workflows/windows-device-tests.yml']
+    paths: ['host/vm.c', 'host/vm.h', 'host/disk.h', 'devices/winvirt*', 'devices/ramfb*', 'devices/framebuffer*', 'devices/windows_*', 'tests/*', 'tools/fetch_windows_firmware.sh', 'tools/test_windows_safety.sh', 'ios/Henge/Lintel*', 'ios/Henge/Native/henge-windows*', '.github/workflows/windows-device-tests.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,12 @@ jobs:
             cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/$test.c -o /tmp/$test
             /tmp/$test
           done
+      - name: Test actual host lifecycle bodies with mocked platform backends
+        env:
+          VM_LIFECYCLE_CFLAGS: -fsanitize=address,undefined
+        run: python3 tests/test_vm_lifecycle.py
+      - name: Ensure lifecycle tests reject deliberately broken implementations
+        run: python3 tests/test_vm_lifecycle_mutations.py
   firmware-fetcher:
     runs-on: ubuntu-latest
     timeout-minutes: 5

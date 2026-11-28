@@ -29,7 +29,10 @@ static HvCpu cpus[HV_MAX_CPUS]; /* the board takes them as an array */
 static int ncpus = 1;
 static HvVmapple board = {.ram_fd = -1};
 static HvWinvirt winboard; /* the Windows board: used instead of `board` when the config names firmware */
-static int windows_mode;
+/* Ownership is recorded BEFORE a constructor can fail. NONE also covers
+ * JIT/disk setup failures before either board has been constructed. */
+enum HvVmBoardKind { HV_VM_BOARD_NONE, HV_VM_BOARD_MAC, HV_VM_BOARD_WINDOWS };
+static _Atomic enum HvVmBoardKind board_kind;
 static _Atomic int input_stopping = 1;
 static void stop_pointer(void);
 /* UI display changes may arrive before or during the background machine creation. */
@@ -67,31 +70,12 @@ int hv_vm_ncpus(void) { return ncpus; }
 /* arm64 boot_args: {u16 Revision, u16 Version, u64 virtBase, physBase, memSize,
    topOfKernelData, Video {baseAddr, display, rowBytes, width, height, depth}, ...}.
    Found by scanning page starts for one whose physBase is the RAM base. */
-static void *win_heartbeat(void *arg) {
-    (void)arg;
-    for (int t = 1; t <= 120 && windows_mode; t++) { /* bring-up: where is the guest, and is it drawing anything */
-        sleep(4);
-        for (int i = 0; i < ncpus; i++)
-            fprintf(stderr, "[hb %ds] cpu%d pc %llx el%u halted %d off %d | exc %llu irq %llu wfi %llu blocks %llu\n", t * 4, i,
-                    (unsigned long long)cpus[i].pc, cpus[i].el, (int)atomic_load(&cpus[i].halted), (int)cpus[i].off,
-                    (unsigned long long)m.stats.exceptions, (unsigned long long)m.stats.interrupts, (unsigned long long)m.stats.wfi,
-                    (unsigned long long)m.stats.why[0]);
-        const uint8_t *px; uint32_t w, h, stride;
-        if (hv_ramfb_frame(winboard.ramfb, &px, &w, &h, &stride) == 0) {
-            uint64_t sum = 0, nonzero = 0;
-            size_t n = (size_t)stride * h;
-            for (size_t i = 0; i < n; i++) { sum += px[i]; if (px[i]) nonzero++; }
-            fprintf(stderr, "[hb %ds] ramfb %ux%u sum %llu nonzero-bytes %llu/%zu\n", t * 4, w, h,
-                    (unsigned long long)sum, (unsigned long long)nonzero, n);
-        } else {
-            fprintf(stderr, "[hb %ds] ramfb: no frame yet\n", t * 4);
-        }
-    }
-    return NULL;
-}
+/* Windows progress comes from the bridge's lifecycle-locked diagnostics.
+ * No detached reader may retain framebuffer/RAM pointers across teardown. */
 
 int hv_vm_boot_display(HvBootDisplay *d) {
-    if (windows_mode) { /* the Windows board's ramfb */
+    if (board_kind == HV_VM_BOARD_NONE) return -1;
+    if (board_kind == HV_VM_BOARD_WINDOWS) { /* the Windows board's ramfb */
         const uint8_t *px;
         uint32_t w, h, stride;
         if (hv_ramfb_frame(winboard.ramfb, &px, &w, &h, &stride) != 0) return -1;
@@ -283,6 +267,8 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     int windows = c->firmware != NULL;
     if (!windows && (!c->rom || !c->disk || !c->aux)) return fail(err, errlen, "The ROM, disk and auxiliary storage are all needed.");
     machine_created = 1;
+    board_kind = HV_VM_BOARD_NONE;
+    sound_on = 0;
     struct sigaction ill = {.sa_flags = SA_SIGINFO | SA_ONSTACK};
     ill.sa_sigaction = on_ill;
     if (!signals_installed) {
@@ -304,6 +290,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     ncpus = c->ncpus < 1 ? 1 : c->ncpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->ncpus;
     m.big_lock_on = ncpus > 1 && getenv("HV_BIG_LOCK"); /* debugging: one CPU in guest code at a time */
     if (windows) {
+        board_kind = HV_VM_BOARD_WINDOWS;
         uint64_t ram = (c->ram_mb ? c->ram_mb : 4096) << 20;
         if (hv_winvirt_create(&winboard, &m, cpus, ncpus, ram, c->disk) != 0)
             return fail(err, errlen, "Cannot build the Windows machine (not enough memory for the guest's RAM?).");
@@ -311,9 +298,6 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
             return fail(err, errlen, "Cannot read the UEFI firmware (missing, empty or over 64 MB).");
         if (hv_winvirt_install_dtb(&winboard) != 0) return fail(err, errlen, "Cannot write the device tree.");
         hv_winvirt_reset_cpu(&winboard);
-        windows_mode = 1;
-        { pthread_t hb; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-          pthread_create(&hb, &at, win_heartbeat, NULL); }
         pause_state = 0;
         atomic_store(&input_stopping, 0);
         return 0;
@@ -326,6 +310,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         cfg.run_installer1 = a, cfg.run_installer2 = b2;
     }
     static const uint8_t mac[6] = {0x02, 0x48, 0x56, 0x4d, 0x00, 0x01};
+    board_kind = HV_VM_BOARD_MAC;
     if (hv_vmapple_create(&board, &m, cpus, (c->ram_mb ? c->ram_mb : 2048) << 20, &disk, &aux, &cfg, mac) != 0)
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
@@ -364,14 +349,13 @@ void hv_vm_destroy(void) {
     hv_net_detach();
     net_on = 0;
     hv_audio_detach();
-    if (windows_mode) {
-        hv_winvirt_destroy(&winboard);
-        windows_mode = 0;
-    } else {
-        hv_vmapple_destroy(&board);
-        hv_disk_close(&disk);
-        hv_disk_close(&aux);
-    }
+    if (board_kind == HV_VM_BOARD_WINDOWS) hv_winvirt_destroy(&winboard);
+    else if (board_kind == HV_VM_BOARD_MAC) hv_vmapple_destroy(&board);
+    board_kind = HV_VM_BOARD_NONE;
+    /* Mac files can be open even if JIT/board creation never succeeded. */
+    hv_disk_close(&disk);
+    hv_disk_close(&aux);
+    sound_on = 0;
     hv_machine_free(&m);
     memset(cpus, 0, sizeof cpus);
     ncpus = 0;
@@ -477,8 +461,13 @@ int hv_vm_disk_identity(char *out, size_t n) {
 }
 
 void hv_vm_flush_disks(void) {
-    hv_disk_flush(&disk);
-    hv_disk_flush(&aux);
+    if (board_kind == HV_VM_BOARD_WINDOWS) {
+        if (winboard.disk.fd >= 0 && !winboard.disk.readonly) hv_disk_flush(&winboard.disk);
+        if (winboard.system_disk.fd >= 0 && !winboard.system_disk.readonly) hv_disk_flush(&winboard.system_disk);
+    } else if (board_kind == HV_VM_BOARD_MAC) {
+        hv_disk_flush(&disk);
+        hv_disk_flush(&aux);
+    }
 }
 
 int hv_vm_run_cpu0(void) {
@@ -501,6 +490,8 @@ static int all_saving(void) {
 }
 
 int hv_vm_finish_pause(void) {
+    /* The snapshot/quiesce protocol below is Mac-specific, not Windows NVMe. */
+    if (board_kind != HV_VM_BOARD_MAC) return -1;
     atomic_store(&kicker_stopped, 1);
     for (int i = 1; i < ncpus; i++)
         if (secondary_started[i]) pthread_join(secondary_threads[i], NULL);
@@ -547,6 +538,8 @@ uint64_t hv_vm_paused_counter(void) { return paused_counter; }
 int64_t hv_vm_paused_wall_ns(void) { return paused_wall_ns; }
 
 int hv_vm_pause(void) {
+    /* The snapshot/quiesce protocol below is Mac-specific, not Windows NVMe. */
+    if (board_kind != HV_VM_BOARD_MAC) return -1;
     pthread_mutex_lock(&pause_mu);
     if (pause_state == 2) {
         pthread_mutex_unlock(&pause_mu);
@@ -568,6 +561,7 @@ int hv_vm_pause(void) {
 }
 
 int hv_vm_paused(void) {
+    if (board_kind != HV_VM_BOARD_MAC) return 0;
     pthread_mutex_lock(&pause_mu);
     int r = pause_state == 2;
     pthread_mutex_unlock(&pause_mu);
@@ -575,6 +569,8 @@ int hv_vm_paused(void) {
 }
 
 int hv_vm_continue(void) {
+    /* The snapshot/quiesce protocol below is Mac-specific, not Windows NVMe. */
+    if (board_kind != HV_VM_BOARD_MAC) return -1;
     pthread_mutex_lock(&pause_mu);
     int paused = pause_state == 2;
     pthread_mutex_unlock(&pause_mu);
@@ -617,9 +613,12 @@ static void *cpu0_thread(void *unused) {
     if (kicker_started) pthread_join(kicker, NULL);
     kicker_started = 0;
     memset(secondary_started, 0, sizeof secondary_started);
-    /* A DMA worker can still be writing after the guest CPUs have exited. */
-    hv_virtio_blk_stop(board.root_blk);
-    hv_virtio_blk_stop(board.aux_blk);
+    /* Mac DMA workers must stop before flushing. Windows NVMe executes its
+       commands synchronously; never touch a previous Mac's block devices. */
+    if (board_kind == HV_VM_BOARD_MAC) {
+        hv_virtio_blk_stop(board.root_blk);
+        hv_virtio_blk_stop(board.aux_blk);
+    }
     hv_audio_detach();
     hv_vm_flush_disks();
     if (exit_cb) exit_cb(r);
@@ -708,11 +707,23 @@ static void rctrl_hold(int *owner, int down) {
 }
 
 void hv_vm_key(uint16_t code, int down) {
+    enum HvVmBoardKind kind = atomic_load(&board_kind);
+    if (kind == HV_VM_BOARD_NONE) return;
+    if (kind == HV_VM_BOARD_WINDOWS) {
+        if (!atomic_load(&input_stopping)) hv_winvirt_send_key_linux(code, down);
+        return;
+    }
     if (code == LINUX_KEY_RIGHTCTRL) rctrl_hold(&rctrl_user, down);
     else hv_xhci_key_linux(board.usb, code, down);
 }
 
 void hv_vm_key_hid(uint8_t usage, int down) {
+    enum HvVmBoardKind kind = atomic_load(&board_kind);
+    if (kind == HV_VM_BOARD_NONE) return;
+    if (kind == HV_VM_BOARD_WINDOWS) {
+        if (!atomic_load(&input_stopping)) hv_winvirt_send_key(usage, down);
+        return;
+    }
     if (usage == HID_RIGHT_CONTROL) rctrl_hold(&rctrl_user, down);
     else hv_xhci_key(board.usb, usage, down);
 }

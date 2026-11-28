@@ -10,6 +10,7 @@ for test in test_winvirt_nvme test_windows_probe test_windows_probe_stress test_
     "$OUT/$test"
 done
 python3 tests/test_windows_firmware_fetch.py
+python3 tests/test_vm_lifecycle.py
 if [ "$(uname -s)" = Darwin ]; then
     swiftc -frontend -parse ios/Henge/LintelView.swift
     swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift

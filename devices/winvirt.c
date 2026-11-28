@@ -20,6 +20,11 @@ void hv_winvirt_send_key(uint8_t usage,int down) {
     if(input_board) hv_xhci_key(input_board->usb,usage,down);
     pthread_mutex_unlock(&input_mu);
 }
+void hv_winvirt_send_key_linux(uint16_t code,int down) {
+    pthread_mutex_lock(&input_mu);
+    if(input_board) hv_xhci_key_linux(input_board->usb,code,down);
+    pthread_mutex_unlock(&input_mu);
+}
 static uint64_t tick(HvMachine *m,HvCpu *cpu) {
     HvWinvirt *b=m->tick_opaque;
     if(cpu->index) return hv_timer_update(b->gic,cpu);
