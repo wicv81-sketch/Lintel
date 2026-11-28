@@ -1,5 +1,6 @@
 #include "winvirt.h"
 #include "winvirt_nvme.h"
+#include "windows_system_disk.h"
 #include "sysreg.h"
 #include "timer.h"
 #include <errno.h>
@@ -26,24 +27,6 @@ static uint64_t tick(HvMachine *m,HvCpu *cpu) {
     uint64_t deadline=hv_timer_update(b->gic,cpu);
     hv_pl031_tick(b->rtc);hv_xhci_poll(b->usb);
     hv_dev_unlock(m);return deadline;
-}
-/* Never truncate or resize an existing disk. Only a newly created image is
- * sized, and failed initial creation removes just that new file. */
-static int system_open(HvDisk *d,const char *path,int create) {
-    int fresh=0,fd=-1;
-    if(create) {
-        fd=open(path,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
-        if(fd>=0) fresh=1;
-        else if(errno!=EEXIST) return -1;
-    }
-    if(fd<0) fd=open(path,O_RDWR|O_NOFOLLOW);
-    if(fd<0) return -1;
-    struct stat st;
-    if((fresh && ftruncate(fd,(off_t)64<<30)) || fstat(fd,&st) || !S_ISREG(st.st_mode) ||
-       st.st_size<=0 || ((uint64_t)st.st_size&511) || (create && (uint64_t)st.st_size<(64ull<<30))) {
-        int saved=errno?errno:EINVAL;close(fd);if(fresh)unlink(path);errno=saved;return -1;
-    }
-    *d=(HvDisk){.fd=fd,.wfd=-1,.size=(uint64_t)st.st_size};return 0;
 }
 static char *system_path(const char *iso) {
     const char *slash=strrchr(iso,'/');size_t prefix=slash?(size_t)(slash-iso)+1:0;
@@ -77,12 +60,12 @@ int hv_winvirt_create(HvWinvirt *b,HvMachine *m,HvCpu *cpu,int ncpus,uint64_t ra
             if(hv_disk_open(&b->disk,disk_path,0,1))goto failed;
             b->boot_nvme=wn_create(m,b->pcie,&b->disk,11);if(!b->boot_nvme)goto failed;
             char *target=system_path(disk_path);if(!target)goto failed;
-            int rc=system_open(&b->system_disk,target,1);
+            int rc=wsd_open(&b->system_disk,target,1);
             fprintf(stderr,"winvirt: system disk %s: %s\n",target,rc?strerror(errno):"64 GiB or larger, writable NVMe");
             free(target);if(rc)goto failed;
             b->system_nvme=wn_create(m,b->pcie,&b->system_disk,9);if(!b->system_nvme)goto failed;
         } else {
-            if(system_open(&b->system_disk,disk_path,0))goto failed;
+            if(wsd_open(&b->system_disk,disk_path,0))goto failed;
             b->system_nvme=wn_create(m,b->pcie,&b->system_disk,9);if(!b->system_nvme)goto failed;
         }
     }
