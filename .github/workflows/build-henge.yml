@@ -24,7 +24,7 @@ jobs:
           path: Henge
       - name: Run Windows safety gate before building or packaging
         working-directory: Henge
-        run: bash tools/test_windows_safety.sh
+        run: bash tools/run_checked.sh bash tools/test_windows_safety.sh
       # Required dependency, acquired before the expensive library build.
       # Never publish a Windows-capable build with silently missing UEFI.
       - name: Acquire and check bundled Windows UEFI dependency
