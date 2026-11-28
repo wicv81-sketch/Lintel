@@ -1,8 +1,6 @@
-/* Board-private, header-only NVMe 1.3 device. Kept here so both existing
- * macOS and iOS build paths compile the same implementation with winvirt.c.
+/* Board-private NVMe 1.3 device, compiled with winvirt.c in both builds.
  * Synchronous I/O; one namespace/controller; 4K PRPs; legacy INTx only.
- * The guest must hold the board device lock when accessing registers.
- */
+ * Register access requires the board device lock. */
 #ifndef WINVIRT_NVME_H
 #define WINVIRT_NVME_H
 #ifdef HV_NVME_TEST
@@ -14,21 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
-
 #define WN_QUEUES 5
 #define WN_DEPTH 64
 #define WN_MAX_IO (128u * 1024u)
 typedef struct { uint64_t base; uint16_t size, head, tail, cq, pending; uint8_t phase, irq; } WnQueue;
 typedef struct HvWinNvme {
-    HvPciDev pci;
-    HvMachine *m;
-    HvDisk *disk;
+    HvPciDev pci; HvMachine *m; HvDisk *disk;
     WnQueue sq[WN_QUEUES], cq[WN_QUEUES];
-    uint64_t asq, acq;
-    uint32_t cc, csts, aqa, mask;
-    unsigned shift;
+    uint64_t asq, acq; uint32_t cc, csts, aqa, mask; unsigned shift;
 } HvWinNvme;
-
 static uint32_t wn_get32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24; }
 static uint64_t wn_get64(const uint8_t *p) { return wn_get32(p) | (uint64_t)wn_get32(p+4)<<32; }
 static void wn_put32(uint8_t *p, uint32_t v) { for (int i=0;i<4;i++) p[i]=(uint8_t)(v>>(8*i)); }
@@ -42,15 +34,14 @@ static void wn_irq(HvWinNvme *n) {
     for (int i=0;i<WN_QUEUES;i++) level |= n->cq[i].irq && n->cq[i].pending;
     hv_pci_set_intx(&n->pci, level && !(n->mask&1));
 }
-/* Validate every PRP before copying anything, including the optional PRP list.
- * This device advertises MDTS=5, so no PRP-list chaining is needed. */
+/* Validate all PRPs before copying; MDTS bounds the list to one page. */
 static int wn_prps(HvWinNvme *n, const uint8_t *cmd, void *buffer, size_t bytes, int to_guest) {
-    void *pages[34]; size_t lengths[34], count=0, left=bytes;
+    void *pages[34]; uint64_t addresses[34]; size_t lengths[34], count=0, left=bytes;
     uint64_t p=wn_get64(cmd+24), second=wn_get64(cmd+32);
     if (!p || !bytes || bytes>WN_MAX_IO) return -1;
     size_t first=4096-(size_t)(p&4095);
     if (first>left) first=left;
-    pages[count]=wn_ptr(n,p,first); lengths[count++]=first; left-=first;
+    pages[count]=wn_ptr(n,p,first); addresses[count]=p; lengths[count++]=first; left-=first;
     size_t index=0;
     while (left) {
         if (second&4095) return -1;
@@ -63,12 +54,13 @@ static int wn_prps(HvWinNvme *n, const uint8_t *cmd, void *buffer, size_t bytes,
         if (p&4095) return -1;
         size_t len=left<4096?left:4096;
         if (count>=34) return -1;
-        pages[count]=wn_ptr(n,p,len); lengths[count++]=len; left-=len;
+        pages[count]=wn_ptr(n,p,len); addresses[count]=p; lengths[count++]=len; left-=len;
     }
     for (size_t i=0;i<count;i++) if (!pages[i]) return -1;
     uint8_t *b=buffer;
     for (size_t i=0;i<count;i++) {
-        if (to_guest) memcpy(pages[i],b,lengths[i]); else memcpy(b,pages[i],lengths[i]);
+        if (to_guest) { memcpy(pages[i],b,lengths[i]); hv_invalidate_code(n->m,addresses[i]); }
+        else memcpy(b,pages[i],lengths[i]);
         b+=lengths[i];
     }
     return 0;
@@ -81,13 +73,13 @@ static int wn_identify(HvWinNvme *n, const uint8_t *c) {
         memcpy(data+4,n->disk->readonly?"LINTEL-BOOT-MEDIA":"LINTEL-SYSTEM-DISK",n->disk->readonly?17:18);
         memcpy(data+24,"Lintel virtual NVMe",19); memcpy(data+64,"0.1",3);
         data[77]=5; data[78]=1; wn_put32(data+80,0x00010300);
-        data[259]=3; /* AERL: four outstanding asynchronous requests */
+        data[259]=3;
         data[512]=0x66; data[513]=0x44;
-        wn_put32(data+516,1); data[525]=1; /* one namespace, volatile write cache */
+        wn_put32(data+516,1); data[525]=1;
     } else if (cns==0 && wn_get32(c+4)==1) {
         uint64_t blocks=n->disk->size>>n->shift;
         wn_put64(data,blocks); wn_put64(data+8,blocks); wn_put64(data+16,blocks);
-        data[130]=(uint8_t)n->shift; /* LBA format 0, no metadata */
+        data[130]=(uint8_t)n->shift;
         data[120]=0x02; data[127]=n->disk->readonly?2:1;
     } else if (cns==2) {
         if (wn_get32(c+4)==0) wn_put32(data,1);
@@ -101,44 +93,44 @@ static int wn_admin(HvWinNvme *n, const uint8_t *c, uint32_t *result) {
     unsigned qid=a&65535, depth=(a>>16)+1;
     switch(c[0]) {
     case 6: return wn_identify(n,c);
-    case 5: /* Create I/O completion queue: physically contiguous, vector 0 */
+    case 5:
         if (!qid || qid>=WN_QUEUES || depth>WN_DEPTH || depth<2 || n->cq[qid].size || !(b&1) || (b>>16) ||
             (wn_get64(c+24)&4095) || !wn_ptr(n,wn_get64(c+24),16u*depth)) return 2;
         n->cq[qid]=(WnQueue){.base=wn_get64(c+24),.size=(uint16_t)depth,.phase=1,.irq=!!(b&2)};
         return 0;
-    case 1: /* Create I/O submission queue */
+    case 1:
         if (!qid || qid>=WN_QUEUES || depth>WN_DEPTH || depth<2 || n->sq[qid].size || !(b&1) ||
             !(b>>16) || (b>>16)>=WN_QUEUES || !n->cq[b>>16].size ||
             (wn_get64(c+24)&4095) || !wn_ptr(n,wn_get64(c+24),64u*depth)) return 2;
         n->sq[qid]=(WnQueue){.base=wn_get64(c+24),.size=(uint16_t)depth,.cq=(uint16_t)(b>>16)};
         return 0;
-    case 0: /* Delete I/O SQ */
+    case 0:
         if (!qid || qid>=WN_QUEUES || !n->sq[qid].size) return 2;
         memset(&n->sq[qid],0,sizeof n->sq[qid]); return 0;
-    case 4: /* Delete I/O CQ */
+    case 4:
         if (!qid || qid>=WN_QUEUES || !n->cq[qid].size) return 2;
         for (int i=1;i<WN_QUEUES;i++) if (n->sq[i].size && n->sq[i].cq==qid) return 0x10c;
         memset(&n->cq[qid],0,sizeof n->cq[qid]); wn_irq(n); return 0;
-    case 9: case 10: /* Set/Get Features */
+    case 9: case 10:
         switch(a&255) {
         case 7: {
             unsigned ns=(b&65535)<WN_QUEUES-2?(b&65535):WN_QUEUES-2;
             unsigned nc=(b>>16)<WN_QUEUES-2?(b>>16):WN_QUEUES-2;
             *result=c[0]==10?0x00030003u:(ns|(nc<<16)); return 0;
         }
-        case 6: *result=1; return 0; /* write cache is always enabled; flush is honored */
+        case 6: *result=1; return 0;
         case 2: case 8: case 9: case 11: *result=0; return b>>16?2:0;
         default: return 2;
         }
-    case 2: { /* Get Log Page: required error, SMART and firmware-slot logs */
+    case 2: {
         unsigned lid=a&255;
         uint64_t length=((((uint64_t)(b&65535)<<16)|(a>>16))+1)*4;
         if (lid<1 || lid>3 || length>WN_MAX_IO) return 2;
         uint8_t *buf=calloc(1,(size_t)length); if (!buf) return 6;
-        if (lid==2 && length>=3) { buf[1]=0x2c; buf[2]=1; } /* 300 K */
+        if (lid==2 && length>=3) { buf[1]=0x2c; buf[2]=1; }
         int rc=wn_prps(n,c,buf,(size_t)length,1)?4:0; free(buf); return rc;
     }
-    case 8: return 0; /* Abort: commands are synchronous and already complete */
+    case 8: return 0;
     default: return 1;
     }
 }
@@ -175,8 +167,6 @@ static void wn_run(HvWinNvme *n, unsigned id) {
         if (!p || !completion) { n->csts|=2; break; }
         uint8_t cmd[64]; memcpy(cmd,p,64);
         sq->head=(uint16_t)((sq->head+1)%sq->size);
-        /* Async Event Request stays outstanding until an event occurs. No
-         * background health events are generated by this synchronous device. */
         if (!id && cmd[0]==12) continue;
         uint32_t result=0; int status=id?wn_io(n,cmd):wn_admin(n,cmd,&result);
         uint8_t entry[16]={0}; wn_put32(entry,result);
@@ -185,6 +175,7 @@ static void wn_run(HvWinNvme *n, unsigned id) {
         memcpy(completion,entry,12);
         atomic_thread_fence(memory_order_release);
         memcpy(completion+12,entry+12,4);
+        hv_invalidate_code(n->m,cq->base+16u*cq->tail);
         if (++cq->tail==cq->size) { cq->tail=0; cq->phase^=1; }
         cq->pending++;
     }
@@ -207,7 +198,7 @@ static uint64_t wn_read(HvPciDev *dev,int bar,uint64_t off,unsigned size) {
 }
 static void wn_enable(HvWinNvme *n) {
     memset(n->sq,0,sizeof n->sq); memset(n->cq,0,sizeof n->cq); n->csts=0;
-    if (!(n->cc&1)) { wn_irq(n); return; }
+    if (!(n->cc&1)) { n->mask=0; wn_irq(n); return; }
     unsigned sqsize=(n->aqa&4095)+1,cqsize=((n->aqa>>16)&4095)+1;
     if (((n->cc>>4)&7) || ((n->cc>>7)&15) || ((n->cc>>16)&15)!=6 || ((n->cc>>20)&15)!=4 ||
         sqsize<2 || cqsize<2 || sqsize>WN_DEPTH || cqsize>WN_DEPTH ||
