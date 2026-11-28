@@ -1,6 +1,10 @@
 name: Build Henge IPA
-# Manual only. Select the intended branch in Run workflow.
+# Manual builds, plus a bounded automatic build when this workflow changes
+# on the experimental branch. Source-only commits do not trigger costly builds.
 on:
+  push:
+    branches: ['feat/windows-install-devices']
+    paths: ['.github/workflows/build-henge.yml']
   workflow_dispatch:
     inputs:
       publish_experimental:
