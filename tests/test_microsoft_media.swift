@@ -19,6 +19,10 @@ import Foundation
         let old = root.appendingPathComponent("Win11.iso")
         try Data([1,2,3,4]).write(to: old)
         try Data([5,6,7,8]).write(to: staging)
+        // Warm the URL cache deliberately. Later this same path is rewritten
+        // with one byte; completeness must use its current size, not this one.
+        let cached = try staging.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        precondition(cached.fileSize == 4)
         var checked = false
         let saved = try LintelMicrosoftMedia.finish(staging: staging, suggested: "Win11.iso", expected: 4, directory: root, minimumBytes: 4) { _ in checked = true }
         precondition(checked && saved != "Win11.iso")

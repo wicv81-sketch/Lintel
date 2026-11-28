@@ -22,9 +22,12 @@ enum LintelMediaStore {
     }
     static func validate(_ url: URL) throws {
         guard ["iso", "img", "raw"].contains(url.pathExtension.lowercased()) else { throw ImportError.unsupportedFormat }
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true,
-              let size = values.fileSize, size > 0 else { throw ImportError.invalidImage }
+        guard url.isFileURL else { throw ImportError.invalidImage }
+        // A reused URL may cache attributes from before a file was changed.
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes[.type] as? FileAttributeType == FileAttributeType.typeRegular,
+              let size = attributes[.size] as? NSNumber,
+              size.int64Value > 0 else { throw ImportError.invalidImage }
     }
     static func importImage(from source: URL, into directory: URL,
                             copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) throws -> String {

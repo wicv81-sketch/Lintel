@@ -51,11 +51,17 @@ enum LintelMicrosoftMedia {
                        minimumBytes: Int64 = 1_073_741_824,
                        validate: (URL) throws -> Void) throws -> String {
         let fm = FileManager.default
-        let values = try staging.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true,
-              staging.pathExtension.lowercased() == "iso", let count = values.fileSize else { throw Failure.invalidFile }
-        guard Int64(count) >= minimumBytes, Int64(count) <= 32 * 1_073_741_824,
-              expected <= 0 || Int64(count) == expected else { throw Failure.incompleteDownload }
+        guard staging.isFileURL else { throw Failure.invalidFile }
+        // URL resource values can retain a previous file's size/type after a
+        // move or rewrite. Query the filesystem afresh; never trust that cache
+        // for download completeness or symbolic-link rejection.
+        let attributes = try fm.attributesOfItem(atPath: staging.path)
+        guard attributes[.type] as? FileAttributeType == FileAttributeType.typeRegular,
+              staging.pathExtension.lowercased() == "iso",
+              let count = attributes[.size] as? NSNumber else { throw Failure.invalidFile }
+        let bytes = count.int64Value
+        guard bytes >= minimumBytes, bytes <= 32 * 1_073_741_824,
+              expected <= 0 || bytes == expected else { throw Failure.incompleteDownload }
         try validate(staging)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = filename(suggested)

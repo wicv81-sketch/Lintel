@@ -14,6 +14,8 @@ python3 tests/test_vm_lifecycle.py
 if [ "$(uname -s)" = Darwin ]; then
     swiftc -frontend -parse ios/Henge/LintelView.swift
     swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
+    swiftc -swift-version 5 ios/Henge/LintelMediaStore.swift tests/test_lintel_media_validation.swift -o "$OUT/media-validation"
+    "$OUT/media-validation"
     swiftc -swift-version 5 ios/Henge/LintelMediaStore.swift tests/test_lintel_ram_access.swift -o "$OUT/ram-access"
     "$OUT/ram-access"
     swiftc -swift-version 5 ios/Henge/LintelBootDiagnostics.swift tests/test_lintel_boot_diagnostics.swift -o "$OUT/diagnostics"
