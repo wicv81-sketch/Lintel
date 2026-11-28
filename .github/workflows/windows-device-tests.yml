@@ -3,20 +3,22 @@ on:
   push:
     branches: ['feat/windows-install-devices']
   pull_request:
-    paths: ['devices/winvirt*', 'tests/*nvme*', 'ios/Henge/Lintel*', '.github/workflows/windows-device-tests.yml']
+    paths: ['devices/winvirt*', 'devices/ramfb*', 'devices/framebuffer*', 'devices/windows_iso_probe.h', 'tests/*', 'ios/Henge/Lintel*', 'ios/Henge/Native/henge-windows*', '.github/workflows/windows-device-tests.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  nvme:
+  native:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and run NVMe tests with sanitizers
+      - name: Compile and run native regression tests with sanitizers
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/test_winvirt_nvme.c -o /tmp/test_nvme
-          /tmp/test_nvme
+          for test in test_winvirt_nvme test_windows_probe test_framebuffer_layout; do
+            cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/$test.c -o /tmp/$test
+            /tmp/$test
+          done
   swift-syntax:
     runs-on: macos-15
     timeout-minutes: 10
@@ -26,3 +28,5 @@ jobs:
         run: |
           xcrun swiftc -frontend -parse ios/Henge/LintelView.swift
           xcrun swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
+          xcrun swiftc -swift-version 5 ios/Henge/LintelBootDiagnostics.swift tests/test_lintel_boot_diagnostics.swift -o /tmp/test_boot_diagnostics
+          /tmp/test_boot_diagnostics

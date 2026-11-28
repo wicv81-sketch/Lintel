@@ -17,6 +17,8 @@ struct LintelView: View {
     @State private var frame: CGImage?
     @State private var showImporter = false
     @State private var fullScreen = false
+    @State private var diagnostics = LintelBootDiagnostics()
+    @State private var mediaNotice: String?
 
     private static let cores = max(ProcessInfo.processInfo.activeProcessorCount, 1)
     private static let deviceGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
@@ -46,7 +48,7 @@ struct LintelView: View {
             .navigationTitle("Lintel")
             .fullScreenCover(isPresented: $fullScreen) {
                 NavigationStack {
-                    VStack { screenCard; Spacer(minLength: 0) }.padding()
+                    ScrollView { screenCard }.padding()
                         .background(Desk.page).navigationTitle("Windows display")
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { fullScreen = false } } }
                 }
@@ -64,6 +66,7 @@ struct LintelView: View {
     private var hero: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Windows on your \(Device.name)").font(.title2.bold()).foregroundStyle(Desk.text)
+            Text("Boot diagnostics v2").font(.footnote.monospaced()).foregroundStyle(Desk.dim)
             Text("Experimental Windows ARM64 installation. An ISO is attached read-only alongside a persistent 64 GiB system disk. This new device path still needs an on-device Windows Setup test.")
                 .font(.footnote).foregroundStyle(Desk.dim)
         }
@@ -74,6 +77,17 @@ struct LintelView: View {
     private var screenCard: some View {
         VStack(spacing: 12) {
             displayPanel
+            if !busy && engineState == 1 && ownsSession {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(diagnostics.displayMessage)
+                    Text(diagnostics.executionMessage).monospacedDigit()
+                    Text("If the screen stays blank, share the log even when a framebuffer is reported.")
+                    ShareLink(item: HengeLog.logFileURL) { Label("Share henge.log", systemImage: "square.and.arrow.up") }
+                }
+                .font(.footnote).foregroundStyle(Desk.dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12).background(Desk.card, in: RoundedRectangle(cornerRadius: 12))
+            }
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     key("Esc", 0x29); key("Tab", 0x2b); key("Enter", 0x28)
@@ -147,6 +161,10 @@ struct LintelView: View {
                 Text(status).font(.footnote).foregroundStyle(Desk.dim)
                 Spacer()
             }
+            if let mediaNotice {
+                Text(mediaNotice).font(.footnote).foregroundStyle(Desk.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Desk.bad)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +204,7 @@ struct LintelView: View {
                 Button(diskName.isEmpty ? "Choose image…" : "Change…") { showImporter = true }
                     .buttonStyle(.bordered)
                 if !diskName.isEmpty {
-                    Button("Detach", role: .destructive) { diskName = ""; message = nil }
+                    Button("Detach", role: .destructive) { diskName = ""; message = nil; mediaNotice = nil }
                         .buttonStyle(.bordered)
                 }
             }
@@ -216,6 +234,7 @@ struct LintelView: View {
         let accessed = source.startAccessingSecurityScopedResource()
         busy = true
         message = nil
+        mediaNotice = nil
         DispatchQueue.global(qos: .userInitiated).async {
             defer { if accessed { source.stopAccessingSecurityScopedResource() } }
             let result = Result { try LintelMediaStore.importImage(from: source, into: Self.diskStorageDir) }
@@ -230,6 +249,8 @@ struct LintelView: View {
     }
 
     private func refreshSession() {
+        // Creation holds the native API lock: never wait on it from the main
+        // thread while our background boot/import operation is in flight.
         guard !busy else { return }
         engineState = henge_vm_state()
         engineCanStart = henge_vm_can_start() != 0
@@ -240,8 +261,9 @@ struct LintelView: View {
         }
         switch engineState {
         case 1:
-            status = "Running — Windows installation device test"
             frame = BootDisplay.snapshot() ?? frame
+            diagnostics.observe(blocks: henge_vm_blocks(), width: frame?.width, height: frame?.height)
+            status = frame == nil ? "VM running — no framebuffer yet" : "VM running — framebuffer available (Windows not verified)"
         case 2:
             status = "Stopped: " + String(cString: henge_vm_exit_reason())
             frame = nil
@@ -272,9 +294,29 @@ struct LintelView: View {
         busy = true
         message = nil
         frame = nil
-        status = "Starting \(cpus) cores, \(Self.fmt(ram)) GB…"
+        mediaNotice = nil
+        diagnostics.reset()
+        status = "Checking media and starting \(cpus) cores, \(Self.fmt(ram)) GB…"
         let c = cpus, mb = UInt64(ram * 1024)
         DispatchQueue.global(qos: .userInitiated).async {
+            var notice: String?
+            if let disk, URL(fileURLWithPath: disk).pathExtension.lowercased() == "iso" {
+                var text = [CChar](repeating: 0, count: 512)
+                let architecture = disk.withCString { henge_windows_probe_iso($0, &text, 512) }
+                let detail = String(cString: text)
+                // Only confirmed incompatible loader evidence blocks this start.
+                // Unknown layouts and incomplete checks remain advisory.
+                if architecture == 2 {
+                    DispatchQueue.main.async {
+                        busy = false
+                        message = detail
+                        refreshSession()
+                    }
+                    return
+                }
+                notice = detail
+            }
+            let checkedMediaNotice = notice
             var err = [CChar](repeating: 0, count: 512)
             let result: Int32
             if let disk {
@@ -286,6 +328,7 @@ struct LintelView: View {
             let generation = henge_vm_generation()
             DispatchQueue.main.async {
                 busy = false
+                mediaNotice = checkedMediaNotice
                 if result == 0 { sessionGeneration = generation }
                 else { message = "Start failed: " + reason }
                 refreshSession()
