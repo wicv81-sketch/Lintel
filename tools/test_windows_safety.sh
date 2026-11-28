@@ -14,11 +14,14 @@ python3 tests/test_vm_lifecycle.py
 if [ "$(uname -s)" = Darwin ]; then
     swiftc -frontend -parse ios/Henge/LintelView.swift
     swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
+    swiftc -swift-version 5 ios/Henge/LintelMediaStore.swift tests/test_lintel_ram_access.swift -o "$OUT/ram-access"
+    "$OUT/ram-access"
     swiftc -swift-version 5 ios/Henge/LintelBootDiagnostics.swift tests/test_lintel_boot_diagnostics.swift -o "$OUT/diagnostics"
     "$OUT/diagnostics"
     swiftc -swift-version 5 ios/Henge/LintelMicrosoftMedia.swift tests/test_microsoft_media.swift -o "$OUT/microsoft-media"
     "$OUT/microsoft-media"
     SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+    xcrun swiftc -swift-version 5 -typecheck -sdk "$SDK" -target arm64-apple-ios17.0-simulator ios/Henge/LintelMediaStore.swift ios/Henge/LintelRAMUnlockView.swift
     xcrun swiftc -swift-version 5 -typecheck -sdk "$SDK" -target arm64-apple-ios17.0-simulator ios/Henge/LintelMicrosoftMedia.swift ios/Henge/LintelMicrosoftDownload.swift ios/Henge/LintelGetWindowsView.swift
 else
     echo 'Swift/iOS checks not run: use the macOS CI job and full IPA build.'

@@ -7,6 +7,7 @@ struct LintelView: View {
     @AppStorage("lintel.auto") private var auto = true
     @AppStorage("lintel.cpus") private var manualCPUs = 4
     @AppStorage("lintel.ramGB") private var manualRAM = 2.0
+    @AppStorage("lintel.advancedRAMUnlocked") private var advancedRAMUnlocked = false
     @AppStorage("lintel.diskName") private var diskName = ""
     @State private var status = "Stopped"
     @State private var busy = false
@@ -18,6 +19,7 @@ struct LintelView: View {
     @State private var showImporter = false
     @State private var fullScreen = false
     @State private var showOfficialWindows = false
+    @State private var showRAMUnlock = false
     @State private var diagnostics = LintelBootDiagnostics()
     @State private var mediaNotice: String?
 
@@ -26,7 +28,17 @@ struct LintelView: View {
     static var autoCPUs: Int { LintelSizing.cpus(cores, available: cores) }
     static var autoRAM: Double { LintelSizing.ramGB(deviceGB, physicalGB: deviceGB) }
     private var cpus: Int { LintelSizing.cpus(auto ? Self.autoCPUs : manualCPUs, available: Self.cores) }
-    private var ram: Double { LintelSizing.ramGB(auto ? Self.autoRAM : manualRAM, physicalGB: Self.deviceGB) }
+    private var ram: Double {
+        LintelSizing.ramGB(auto ? Self.autoRAM : manualRAM, physicalGB: Self.deviceGB,
+                          advanced: !auto && advancedRAMUnlocked)
+    }
+    private var manualRAMCeiling: Double {
+        LintelSizing.ramCeilingGB(physicalGB: Self.deviceGB, advanced: advancedRAMUnlocked)
+    }
+    private var manualRAMBinding: Binding<Double> {
+        Binding(get: { LintelSizing.ramGB(manualRAM, physicalGB: Self.deviceGB, advanced: advancedRAMUnlocked) },
+                set: { manualRAM = LintelSizing.ramGB($0, physicalGB: Self.deviceGB, advanced: advancedRAMUnlocked) })
+    }
     private var ownsSession: Bool { sessionGeneration == henge_vm_generation() }
     private var canStop: Bool { !busy && ownsSession && (engineState == 1 || engineState == 4) }
 
@@ -52,6 +64,15 @@ struct LintelView: View {
                     ScrollView { screenCard }.padding()
                         .background(Desk.page).navigationTitle("Windows display")
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { fullScreen = false } } }
+                }
+            }
+            .sheet(isPresented: $showRAMUnlock) {
+                LintelRAMUnlockView(recommendedGB: Self.autoRAM,
+                    maximumGB: LintelSizing.ramCeilingGB(physicalGB: Self.deviceGB, advanced: true)) {
+                    guard !busy && engineCanStart else { return }
+                    advancedRAMUnlocked = true
+                    auto = false
+                    manualRAM = LintelSizing.ramGB(manualRAM, physicalGB: Self.deviceGB, advanced: true)
                 }
             }
             .sheet(isPresented: $showOfficialWindows) {
@@ -158,18 +179,35 @@ struct LintelView: View {
                 Stepper(value: $manualCPUs, in: 1...min(Self.cores, 8)) {
                     Text("CPU cores: \(cpus)").foregroundStyle(Desk.text)
                 }
-                Stepper(value: $manualRAM, in: 1...Self.autoRAM, step: 0.5) {
+                Stepper(value: manualRAMBinding, in: 1...manualRAMCeiling, step: 0.5) {
                     Text("Memory: \(Self.fmt(ram)) GB").foregroundStyle(Desk.text)
                 }
-                Text("Memory is capped at about 60% of physical RAM (up to 8 GB). iOS may still close the app under memory pressure.")
+                if advancedRAMUnlocked {
+                    Text("Advanced RAM: up to \(Self.fmt(manualRAMCeiling)) GB. This is physical RAM, not RAM available to Lintel. iOS may terminate the app and unsaved guest work may be lost. Leave room for iOS, graphics and the emulator.")
+                        .font(.footnote).foregroundStyle(.orange)
+                } else {
+                    Text("Memory is capped at about 60% of physical RAM (up to 8 GB). iOS may still close the app under memory pressure.")
+                        .font(.footnote).foregroundStyle(Desk.dim)
+                }
+            }
+            if advancedRAMUnlocked {
+                Label("Advanced RAM unlocked", systemImage: "lock.open")
                     .font(.footnote).foregroundStyle(Desk.dim)
+                Button("Restore recommended RAM limit") {
+                    advancedRAMUnlocked = false
+                    manualRAM = LintelSizing.ramGB(manualRAM, physicalGB: Self.deviceGB)
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Enter RAM unlock code…") { showRAMUnlock = true }
+                    .buttonStyle(.bordered)
             }
             Text("Windows 11 normally requires at least 4 GB guest RAM. Devices with little available memory may not be able to run Setup.")
                 .font(.footnote).foregroundStyle(Desk.dim)
         }
         .onAppear {
             manualCPUs = LintelSizing.cpus(manualCPUs, available: Self.cores)
-            manualRAM = LintelSizing.ramGB(manualRAM, physicalGB: Self.deviceGB)
+            manualRAM = LintelSizing.ramGB(manualRAM, physicalGB: Self.deviceGB, advanced: advancedRAMUnlocked)
         }
         .padding(16).background(Desk.card, in: RoundedRectangle(cornerRadius: 20))
     }

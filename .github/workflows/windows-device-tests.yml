@@ -40,6 +40,8 @@ jobs:
         run: |
           xcrun swiftc -frontend -parse ios/Henge/LintelView.swift
           xcrun swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
+          xcrun swiftc -swift-version 5 ios/Henge/LintelMediaStore.swift tests/test_lintel_ram_access.swift -o /tmp/test_ram_access
+          /tmp/test_ram_access
           xcrun swiftc -swift-version 5 ios/Henge/LintelBootDiagnostics.swift tests/test_lintel_boot_diagnostics.swift -o /tmp/test_boot_diagnostics
           /tmp/test_boot_diagnostics
           xcrun swiftc -swift-version 5 ios/Henge/LintelMicrosoftMedia.swift tests/test_microsoft_media.swift -o /tmp/test_microsoft_media
@@ -47,4 +49,5 @@ jobs:
       - name: Typecheck the actual iOS download controller and setup flow
         run: |
           SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          xcrun swiftc -swift-version 5 -typecheck -sdk "$SDK" -target arm64-apple-ios17.0-simulator ios/Henge/LintelMediaStore.swift ios/Henge/LintelRAMUnlockView.swift
           xcrun swiftc -swift-version 5 -typecheck -sdk "$SDK" -target arm64-apple-ios17.0-simulator ios/Henge/LintelMicrosoftMedia.swift ios/Henge/LintelMicrosoftDownload.swift ios/Henge/LintelGetWindowsView.swift

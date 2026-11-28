@@ -46,10 +46,24 @@ enum LintelMediaStore {
 
 enum LintelSizing {
     static func cpus(_ requested: Int, available: Int) -> Int { min(max(requested, 1), min(max(available, 1), 8)) }
-    static func ramGB(_ requested: Double, physicalGB: Double) -> Double {
-        let physical = physicalGB.isFinite ? physicalGB : 1
-        let ceiling = min(max((physical * 0.6 * 2).rounded(.down) / 2, 1), 8)
-        let finite = requested.isFinite ? requested : 1
-        return min(max((finite * 2).rounded(.down) / 2, 1), ceiling)
+    /// Advanced mode removes the conservative app cap, not OS memory limits.
+    /// Keep a finite, physical-memory-bounded ceiling and half-GiB increments.
+    static func ramCeilingGB(physicalGB: Double, advanced: Bool = false) -> Double {
+        let physical = physicalGB.isFinite ? min(max(physicalGB, 1), 64) : 1
+        let ceiling = advanced ? physical : min(physical * 0.6, 8)
+        return max((ceiling * 2).rounded(.down) / 2, 1)
+    }
+    static func ramGB(_ requested: Double, physicalGB: Double, advanced: Bool = false) -> Double {
+        let ceiling = ramCeilingGB(physicalGB: physicalGB, advanced: advanced)
+        let finite = requested.isFinite ? min(max(requested, 1), ceiling) : 1
+        return (finite * 2).rounded(.down) / 2
+    }
+}
+
+/// Convenience opt-in only: this public, in-app code is not authentication.
+enum LintelRAMAccess {
+    static let unlockCode = "LINTEL-RAM"
+    static func accepts(_ code: String) -> Bool {
+        code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == unlockCode
     }
 }
