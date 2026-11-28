@@ -22,6 +22,8 @@ Adding UI features or passing unit tests is not proof that this emulator can ins
 - Windows explicitly rejects the Mac-only pause/snapshot/resume protocol rather than touching Mac devices. Windows pause/save-state support has NOT been implemented.
 - Added a source-driven host-flow harness: actual production function bodies compile against mocked platform/device backends. It covers 362 mixed startup, injected-failure, teardown and CPU-exit scenarios, including both guest-board types. A separate self-check deliberately breaks four behaviors and requires runtime assertions to reject each regression.
 
+The pre-existing real macOS/native-bridge integration test at `tests/test_vm_lifecycle.c` is preserved unchanged. The new portable mock harness is additional coverage in `tests/test_windows_host_flow.c`; it does not replace that integration test, which has not been run locally.
+
 ## Local evidence
 
 The disk tests, 20,000-case ISO stress test, ISO architecture tests, framebuffer layout tests and mocked NVMe tests passed with undefined-behavior sanitizer instrumentation in trap mode. Firmware-fetch failure/cleanup tests also passed. No AddressSanitizer result is claimed. Tests use Linux host files or mocked devices; they do not run Windows.

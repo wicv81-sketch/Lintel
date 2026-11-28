@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ['host/vm.c', 'host/vm.h', 'host/disk.h', 'devices/winvirt.c', 'tests/test_vm_lifecycle.py', 'tests/test_vm_lifecycle.c']
+FILES = ['host/vm.c', 'host/vm.h', 'host/disk.h', 'devices/winvirt.c', 'tests/test_vm_lifecycle.py', 'tests/test_windows_host_flow.c']
 MUTATIONS = {
     'wrong Windows owner during construction': (
         '        board_kind = HV_VM_BOARD_WINDOWS;\n',

@@ -46,7 +46,7 @@ def main():
         (out / 'vm_test_types.inc').write_text(kind + '\n' + cfg + '\n')
         (out / 'vm_test_source.inc').write_text(production)
         flags = shlex.split(os.environ.get('VM_LIFECYCLE_CFLAGS', '-fsanitize=undefined -fsanitize-undefined-trap-on-error'))
-        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-pthread', *flags, '-I', str(out), str(ROOT / 'tests/test_vm_lifecycle.c'), '-o', str(out / 'test')], check=True)
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-pthread', *flags, '-I', str(out), str(ROOT / 'tests/test_windows_host_flow.c'), '-o', str(out / 'test')], check=True)
         subprocess.run([str(out / 'test')], check=True, timeout=30)
     print('Actual host-flow bodies tested with MOCK devices; no Apple build or Windows boot is implied.')
 
