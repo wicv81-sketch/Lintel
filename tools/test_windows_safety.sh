@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 CC="${CC:-cc}"
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/lintel-safety.XXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
-for test in test_winvirt_nvme test_windows_probe test_windows_probe_stress test_framebuffer_layout test_windows_system_disk; do
-    "$CC" -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=undefined -fsanitize-undefined-trap-on-error "tests/$test.c" -o "$OUT/$test"
+for test in test_winvirt_nvme test_windows_probe test_windows_probe_stress test_framebuffer_layout test_windows_system_disk test_fwcfg_ramfb; do
+    "$CC" -std=c11 -pthread -Wall -Wextra -Werror -O1 -g -fsanitize=undefined -fsanitize-undefined-trap-on-error "tests/$test.c" -o "$OUT/$test"
     "$OUT/$test"
 done
 python3 tests/test_windows_firmware_fetch.py

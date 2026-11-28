@@ -103,7 +103,7 @@ void hv_winvirt_destroy(HvWinvirt *b) {
     wn_destroy(b->boot_nvme);wn_destroy(b->system_nvme);
     if(b->disk.fd>=0)hv_disk_close(&b->disk);
     if(b->system_disk.fd>=0)hv_disk_close(&b->system_disk);
-    hv_fwcfg_destroy(b->fwcfg);free(b->ramfb);
+    hv_fwcfg_destroy(b->fwcfg);hv_ramfb_destroy(b->ramfb);
     free(b->pcie);free(b->uart);free(b->rtc);hv_cfi_flash_destroy(b->nvflash);
     if(b->gic){pthread_mutex_destroy(&b->gic->mu);free(b->gic);}
     if(b->flash && b->flash!=MAP_FAILED)munmap(b->flash,WINVIRT_FLASH_SIZE);

@@ -24,6 +24,12 @@ Adding UI features or passing unit tests is not proof that this emulator can ins
 
 The pre-existing real macOS/native-bridge integration test at `tests/test_vm_lifecycle.c` is preserved unchanged. The new portable mock harness is additional coverage in `tests/test_windows_host_flow.c`; it does not replace that integration test, which has not been run locally.
 
+## Firmware/display audit follow-up
+
+The fw_cfg/ramfb pass corrected wrapping DMA/cursor arithmetic, stale DMA address bits, register-width/byte-order errors, unchecked directory allocation, incomplete translated-code invalidation, and unsynchronized framebuffer configuration. See [Firmware/display bug audit](windows-firmware-audit.md) for scope and remaining gaps.
+
+The actual firmware/display C modules passed with mock RAM/MMIO backends and undefined-behavior traps, including allocation-failure rollback and 20,000 coherent frame reads with 2,000 concurrent configuration updates. Five deliberately broken firmware implementations were rejected by runtime assertions. The existing native/ISO/disk/host-flow safety suite and four host-flow regression self-checks passed again. These results do not certify real JIT, Apple frameworks or a Windows install.
+
 ## Local evidence
 
 The disk tests, 20,000-case ISO stress test, ISO architecture tests, framebuffer layout tests and mocked NVMe tests passed with undefined-behavior sanitizer instrumentation in trap mode. Firmware-fetch failure/cleanup tests also passed. No AddressSanitizer result is claimed. Tests use Linux host files or mocked devices; they do not run Windows.
@@ -34,7 +40,7 @@ No local Swift compiler, Xcode or iOS device is available. The macOS/iOS checks 
 
 ## Review findings still blocking stable release
 
-- Full on-device startup-failure and repeated start/stop tests remain required. The new mock harness does not validate framework callbacks, framebuffer configuration races, real disk-flush failures or every host concurrency path. No ThreadSanitizer result is claimed.
+- Full on-device startup-failure and repeated start/stop tests remain required. The new mock harness does not validate framework callbacks, live guest-pixel synchronization, real disk-flush failures or every host concurrency path. No ThreadSanitizer result is claimed.
 - The current ISO-as-NVMe media path, interrupt routing, real firmware display and Windows storage/input compatibility still need on-device validation.
 - TPM 2.0, Secure Boot and an implemented Windows guest NIC are absent. Stock Windows can reject installation or stop at OOBE.
 - NVRAM is not persistent. Full hardware keyboard/pointer support and meaningful disk-boot/reboot coverage remain incomplete.
