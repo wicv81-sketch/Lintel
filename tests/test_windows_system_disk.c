@@ -1,3 +1,8 @@
+/* Request Darwin's BSD extensions before any system header. POSIX-only
+ * visibility hides O_NOFOLLOW, flock/LOCK_* and mkdtemp in Apple's SDK. */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "../devices/windows_system_disk.h"
 #include <assert.h>
