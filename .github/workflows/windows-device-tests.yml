@@ -1,0 +1,28 @@
+name: Windows device tests
+on:
+  push:
+    branches: ['feat/windows-install-devices']
+  pull_request:
+    paths: ['devices/winvirt*', 'tests/*nvme*', 'ios/Henge/Lintel*', '.github/workflows/windows-device-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nvme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run NVMe tests with sanitizers
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/test_winvirt_nvme.c -o /tmp/test_nvme
+          /tmp/test_nvme
+  swift-syntax:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check view syntax and Foundation helper types
+        run: |
+          xcrun swiftc -frontend -parse ios/Henge/LintelView.swift
+          xcrun swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
