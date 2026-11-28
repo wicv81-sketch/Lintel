@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "ramfb.h"
+#include "framebuffer_layout.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -32,11 +33,14 @@ HvRamfb *hv_ramfb_create(HvMachine *m, HvFwCfg *f) {
 }
 
 int hv_ramfb_frame(HvRamfb *r, const uint8_t **pixels, uint32_t *w, uint32_t *h, uint32_t *stride) {
-    if (!r || !r->addr || r->fourcc != FOURCC_XR24 || !r->width || !r->height || r->width > 4096 || r->height > 4096) return -1;
-    uint32_t row = r->stride ? r->stride : r->width * 4;
-    HvRam *ram = hv_ram_lookup(r->m, r->addr);
-    if (!ram || r->addr + (uint64_t)row * r->height > ram->pa + ram->size) return -1;
-    *pixels = ram->host + (r->addr - ram->pa);
-    *w = r->width, *h = r->height, *stride = row;
+    if (!r || !pixels || !w || !h || !stride) return -1;
+    uint64_t addr = r->addr;
+    uint32_t fourcc = r->fourcc, width = r->width, height = r->height, row = r->stride;
+    if (!addr || fourcc != FOURCC_XR24) return -1;
+    HvRam *ram = hv_ram_lookup(r->m, addr);
+    HvFramebufferLayout layout;
+    if (!ram || hv_framebuffer_layout(addr, ram->pa, ram->size, width, height, row, &layout)) return -1;
+    *pixels = ram->host + layout.offset;
+    *w = width, *h = height, *stride = layout.stride;
     return 0;
 }
