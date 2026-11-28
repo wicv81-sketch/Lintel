@@ -1,0 +1,26 @@
+name: Lintel media safety
+
+on:
+  pull_request:
+    paths:
+      - 'ios/Henge/Lintel*.swift'
+      - 'tests/test_lintel_media.swift'
+      - '.github/workflows/lintel-safety.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  media-tests:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run Foundation-only regression tests
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 ios/Henge/LintelMediaStore.swift tests/test_lintel_media.swift -o build/test_lintel_media
+          build/test_lintel_media
+      - name: Check Windows view syntax
+        run: xcrun swiftc -frontend -parse ios/Henge/LintelView.swift
