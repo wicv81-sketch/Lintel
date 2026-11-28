@@ -3,7 +3,7 @@ on:
   push:
     branches: ['feat/windows-install-devices']
   pull_request:
-    paths: ['devices/winvirt*', 'devices/ramfb*', 'devices/framebuffer*', 'devices/windows_iso_probe.h', 'tests/*', 'ios/Henge/Lintel*', 'ios/Henge/Native/henge-windows*', '.github/workflows/windows-device-tests.yml']
+    paths: ['devices/winvirt*', 'devices/ramfb*', 'devices/framebuffer*', 'devices/windows_iso_probe.h', 'tests/*', 'tools/fetch_windows_firmware.sh', 'ios/Henge/Lintel*', 'ios/Henge/Native/henge-windows*', '.github/workflows/windows-device-tests.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,12 @@ jobs:
             cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/$test.c -o /tmp/$test
             /tmp/$test
           done
+  firmware-fetcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_windows_firmware_fetch.py
   swift-syntax:
     runs-on: macos-15
     timeout-minutes: 10
@@ -30,3 +36,9 @@ jobs:
           xcrun swiftc -swift-version 5 -typecheck ios/Henge/LintelMediaStore.swift
           xcrun swiftc -swift-version 5 ios/Henge/LintelBootDiagnostics.swift tests/test_lintel_boot_diagnostics.swift -o /tmp/test_boot_diagnostics
           /tmp/test_boot_diagnostics
+          xcrun swiftc -swift-version 5 ios/Henge/LintelMicrosoftMedia.swift tests/test_microsoft_media.swift -o /tmp/test_microsoft_media
+          /tmp/test_microsoft_media
+      - name: Typecheck the actual iOS download controller and setup flow
+        run: |
+          SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          xcrun swiftc -swift-version 5 -typecheck -sdk "$SDK" -target arm64-apple-ios17.0-simulator ios/Henge/LintelMicrosoftMedia.swift ios/Henge/LintelMicrosoftDownload.swift ios/Henge/LintelGetWindowsView.swift

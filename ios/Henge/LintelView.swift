@@ -17,6 +17,7 @@ struct LintelView: View {
     @State private var frame: CGImage?
     @State private var showImporter = false
     @State private var fullScreen = false
+    @State private var showOfficialWindows = false
     @State private var diagnostics = LintelBootDiagnostics()
     @State private var mediaNotice: String?
 
@@ -52,6 +53,26 @@ struct LintelView: View {
                         .background(Desk.page).navigationTitle("Windows display")
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { fullScreen = false } } }
                 }
+            }
+            .sheet(isPresented: $showOfficialWindows) {
+                LintelGetWindowsView(directory: Self.diskStorageDir,
+                    firmwareReady: Bundle.main.path(forResource: "QEMU_EFI", ofType: "fd") != nil,
+                    ramGB: ram, cpus: cpus, checkJIT: { henge_ios_jit_is_available() },
+                    validate: { url in
+                        var text = [CChar](repeating: 0, count: 512)
+                        let architecture = url.path.withCString { henge_windows_probe_iso($0, &text, 512) }
+                        let detail = String(cString: text)
+                        if architecture == 2 {
+                            throw NSError(domain: "Lintel.WindowsMedia", code: 2,
+                                userInfo: [NSLocalizedDescriptionKey: detail])
+                        }
+                        return detail
+                    }, onReady: { name, shouldStart in
+                        diskName = name
+                        message = nil
+                        mediaNotice = "Downloaded from Microsoft and attached. Windows installation is not yet confirmed."
+                        if shouldStart { start(bootMediaName: name) }
+                    })
             }
             .task {
                 while !Task.isCancelled {
@@ -196,6 +217,11 @@ struct LintelView: View {
     private var diskCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Boot media (read-only ISO)").font(.headline)
+            Button { showOfficialWindows = true } label: {
+                Label("Get Windows from Microsoft", systemImage: "arrow.down.circle")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy || !engineCanStart)
             Text(diskName.isEmpty ? "No image attached. You can still start the UEFI firmware." : diskName)
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             Text("Choose a Windows ARM64 ISO, not x64. Installation creates or reuses Files › Henge › disks › windows-system.raw. It grows as Windows writes data; allow at least 64 GiB for the finished disk. Existing system disks are never reset or resized.")
@@ -273,17 +299,18 @@ struct LintelView: View {
         }
     }
 
-    private func start(installed: Bool = false) {
+    private func start(installed: Bool = false, bootMediaName: String? = nil) {
         guard !busy, henge_vm_can_start() != 0 else { return }
         guard let fw = Bundle.main.path(forResource: "QEMU_EFI", ofType: "fd") else {
             message = "This build has no bundled firmware (QEMU_EFI.fd)."
             return
         }
         let disk: String?
+        let selectedMedia = bootMediaName ?? diskName
         do {
-            if !installed && diskName.isEmpty { disk = nil }
+            if !installed && selectedMedia.isEmpty { disk = nil }
             else {
-                let url = try LintelMediaStore.imageURL(named: installed ? "windows-system.raw" : diskName, in: Self.diskStorageDir)
+                let url = try LintelMediaStore.imageURL(named: installed ? "windows-system.raw" : selectedMedia, in: Self.diskStorageDir)
                 try LintelMediaStore.validate(url)
                 disk = url.path
             }
