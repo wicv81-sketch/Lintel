@@ -2,7 +2,11 @@
 # Build-time dependency. EDK2 firmware is community-built, not a Microsoft OS image.
 set -euo pipefail
 DEST="${1:-ios/Henge/Resources/QEMU_EFI.fd}"
-SOURCE='https://github.com/retrage/edk2-nightly/raw/master/bin/DEBUGAARCH64_QEMU_EFI.fd'
+# RELEASE boots many times faster than DEBUG: DEBUG prints thousands of serial lines and each one is slow to emulate.
+# Set FIRMWARE_FLAVOR=DEBUG to get the verbose build back when diagnosing a hang.
+FLAVOR="${FIRMWARE_FLAVOR:-RELEASE}"
+case "$FLAVOR" in RELEASE|DEBUG) ;; *) echo "FIRMWARE_FLAVOR must be RELEASE or DEBUG" >&2; exit 2;; esac
+SOURCE="https://github.com/retrage/edk2-nightly/raw/master/bin/${FLAVOR}AARCH64_QEMU_EFI.fd"
 mkdir -p "$(dirname "$DEST")"
 PART="$(mktemp "${DEST}.download.XXXXXX")"
 trap 'rm -f "$PART"' EXIT
